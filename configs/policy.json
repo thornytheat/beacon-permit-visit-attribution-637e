@@ -17,9 +17,17 @@
   "half_life": 75,
   "event_horizon": 1800,
   "actions": [
-    "acknowledge"
+    "acknowledge",
+    "visit_withdraw"
   ],
+  "visit_enabled": true,
+  "visit_horizon": 3600,
+  "visit_half_life": 900,
+  "visit_weight": 0.5,
   "shared_history": false,
+  "feedback_authorities": [
+    "staff"
+  ],
   "citations": false,
   "collective_amount": false,
   "minimum_visit": 540,

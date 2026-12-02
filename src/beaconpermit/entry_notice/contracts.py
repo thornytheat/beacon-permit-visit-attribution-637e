@@ -10,6 +10,7 @@ class EntryNoticeAction:
     kind: str
     item_id: str
     note: str | None
+    linked_action: str | None = None
 
     @classmethod
     def read(cls, pass_payload):
@@ -17,8 +18,10 @@ class EntryNoticeAction:
         description = key(coastal_registry_row['note'], 'note', 400) if coastal_registry_row.get('note') else None
         kind = key(coastal_registry_row.get('kind'), 'kind')
         item = coastal_registry_row.get('item_id')
+        linked = coastal_registry_row.get('linked_action')
         return cls(key(coastal_registry_row.get('action_id'), 'action_id'), key(coastal_registry_row.get('request_id'), 'request_id'),
-                   kind, key(item, 'item_id') if item is not None else '', description)
+                   kind, key(item, 'item_id') if item is not None else '', description,
+                   key(linked, 'linked_action') if linked is not None else None)
 
 
 @dataclass(frozen=True)

@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS actions (
     PRIMARY KEY(principal, action_id)
 );
 CREATE INDEX IF NOT EXISTS actions_item ON actions(item_id, kind, happened);
+CREATE TABLE IF NOT EXISTS visit_events (
+    action_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, item_id TEXT NOT NULL,
+    kind TEXT NOT NULL, happened INTEGER NOT NULL, principal TEXT NOT NULL,
+    subject TEXT NOT NULL, linked_action TEXT
+);
+CREATE INDEX IF NOT EXISTS visit_events_item ON visit_events(item_id, kind, happened);
 '''
 
 
@@ -195,3 +201,20 @@ class PermitJournal:
     def save_action(self, ranger_principal, action_id, request_id, item_id, kind, happened, extra):
         statement = 'INSERT INTO actions(extra,happened,kind,item_id,request_id,action_id,principal) VALUES (?,?,?,?,?,?,?)'
         self.sql.execute(statement,[encoded(extra),happened,kind,item_id,request_id,action_id,ranger_principal])
+
+    def visit_event(self, action_id):
+        row = self.sql.execute('SELECT * FROM visit_events WHERE action_id=?', (action_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_visit_event(self, event):
+        # The primary key makes identical retries idempotent; a conflicting reuse is a 409.
+        self.sql.execute(
+            'INSERT INTO visit_events(action_id,request_id,item_id,kind,happened,principal,subject,linked_action) '
+            'VALUES (:action_id,:request_id,:item_id,:kind,:happened,:principal,:subject,:linked_action)',
+            {'action_id': event['action_id'], 'request_id': event['request_id'], 'item_id': event['item_id'],
+             'kind': event['kind'], 'happened': event['happened'], 'principal': event['principal'],
+             'subject': event['subject'], 'linked_action': event.get('linked_action')})
+
+    def link_withdrawal(self, withdrawal_id, confirmation_id):
+        self.sql.execute('UPDATE visit_events SET linked_action=? WHERE action_id=?',
+                         (confirmation_id, withdrawal_id))

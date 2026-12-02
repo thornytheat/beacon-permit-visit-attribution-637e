@@ -6,6 +6,7 @@ class AccessWindowsCandidate:
     entry: object
     match: object
     feature: object
+    visit: object = None
 
     @property
     def entrance_ref(self):

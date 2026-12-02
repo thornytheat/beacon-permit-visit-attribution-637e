@@ -20,4 +20,12 @@
 
 ## 签发与反馈
 
-`trail_entrances` 是最终列表，`selection` 是给海岸巡护员的业务摘要。`rejected` 给出过滤原因汇总，未授权条目不参与候选统计。`binding` 记录目录、词典、限制和观测版本。上游换版后旧回执返回 `edition_changed`，客户端以新请求编号重新查询。反馈字段为 `request_id, action_id, kind, item_id, note`，同一 `action_id` 可安全重试。
+`trail_entrances` 是最终列表，`selection` 是给海岸巡护员的业务摘要。`rejected` 给出过滤原因汇总，未授权条目不参与候选统计。`binding` 记录目录、词典、限制、观测和入口交接版本。上游换版后旧回执返回 `edition_changed`，客户端以新请求编号重新查询。反馈字段为 `request_id, action_id, kind, item_id, note`，同一 `action_id` 可安全重试。
+
+## 到访信号与入口交接
+
+巡护员在回执上确认的到访（`kind=acknowledge`）会计入后续同主体查询的排序：风级与剩余时长仍为首要安全键，确认到访作为次序内的加权提升，相关性是最终平局键。`visit_withdraw` 撤回一次到访，必须带 `linked_action` 指向被撤回的确认；撤回是终态，乱序补报或重试同一确认都不会让它重新计入。反馈时刻晚于查询 `at` 的原始反馈不进入当时排序。
+
+入口改号通过版本化的 `handovers` 管理流发布，条目为 `old_ref, new_ref, effective_at`，可选 `reused_by` 声明旧号已转给其他路段。到访沿改号链解析到原路段的当前标识：链路未生效、成环、旧号被复用而交接未补齐，或目标标识不在当前目录时，到访进入隔离（`quarantined`），不参与任何排序，尤其不会算给占用旧号的新路段；补齐交接且目录发布新标识后自动放行。
+
+回执 `details.visit_basis` 写明推荐采用的到访依据：`applied` 给出每个生效入口的到访次数、衰减分数、半衰期与观测动作链（含改号链路），`quarantined` 给出被隔离到访的原标识、状态、原因与已解析链路。名册更正发布或回滚后，同一 `action_id` 的重试命中主键只返回 `duplicate`，到访不会重复计入。`binding.query_editions.handovers` 绑定交接版本，交接换版后旧回执回读返回 `edition_changed`。

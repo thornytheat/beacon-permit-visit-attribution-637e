@@ -9,7 +9,7 @@ class AccessWindowsDeskDecision:
     def __init__(self, settings):
         self.settings = settings
 
-    def choose(self, entrance_entries, entrance_hits, clearance_signals, inquiry, permit_demand, permit, at, trail_head_events, control=None):
+    def choose(self, entrance_entries, entrance_hits, clearance_signals, inquiry, permit_demand, permit, at, trail_head_events, control=None, visit_features=None):
         by_identifier = {entrance.entrance_ref: entrance for entrance in entrance_entries}
         entrance_candidates = []
         for match in entrance_hits:
@@ -17,7 +17,8 @@ class AccessWindowsDeskDecision:
             clearance_feature = clearance_signals.get(match.entrance_ref)
             if item is None or clearance_feature is None:
                 raise Problem('candidate_context_changed', 'inconsistent catalog, retrieval or feature input', 409)
-            entrance_candidates.append(AccessWindowsCandidate(item, match, clearance_feature))
+            visit_feature = (visit_features or {}).get(match.entrance_ref)
+            entrance_candidates.append(AccessWindowsCandidate(item, match, clearance_feature, visit_feature))
         environment = AccessWindowsDecisionInput(inquiry, permit_demand, at, permit['limit'], permit['subject'],
                                     permit['request_id'], tuple(trail_head_events), control or {})
         pass_selection = plan(tuple(entrance_candidates), environment, self.settings)

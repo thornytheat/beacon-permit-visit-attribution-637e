@@ -6,8 +6,11 @@ from math import log1p
 from .contracts import AccessWindowsDecision, AccessWindowsLine
 
 
-def ordered(entrance_candidates, penalty):
-    return sorted(entrance_candidates, key=lambda item: (*penalty(item), -item.match.relevance, item.entrance_ref))
+def visit_boost(item, settings):
+    """Ranger-confirmed visits lift an entrance without overriding wind safety."""
+    if not settings.get('visit_enabled') or item.visit is None:
+        return 0.0
+    return item.visit.score * settings['visit_weight']
 
 
 def allocate(entrance_candidates, limit, amount, reason):
@@ -54,7 +57,14 @@ def decide(entrance_candidates, view, settings):
         return item.feature.value < settings['gust_limit'] or 'sheltered' in item.entry.inspection_markers
 
     admitted = [item for item in entrance_candidates if safe(item) and item.entry.entry_until - view.at >= settings['minimum_visit']]
-    itinerary = ordered(admitted, lambda item: (item.feature.value, -(item.entry.entry_until - view.at)))
+
+    def ranking(item):
+        # Wind and remaining window decide safety first; confirmed visits break the
+        # ordering between otherwise comparable entrances, relevance stays the final key.
+        return (item.feature.value, -(item.entry.entry_until - view.at),
+                -visit_boost(item, settings), -item.match.relevance, item.entrance_ref)
+
+    itinerary = sorted(admitted, key=ranking)
     leaves = placed(itinerary, view.limit, view.demand.amount, 'coastal_window_available')
     return AccessWindowsDecision(leaves, 'entrances_open' if leaves else 'entry_suspended',
                     reasons={'wind_or_limited_time': len(entrance_candidates) - len(admitted)})
@@ -63,5 +73,7 @@ def decide(entrance_candidates, view, settings):
 def explain(plan, entrance_candidates, view):
     sheltered = [line.candidate.entrance_ref for line in plan.lines if 'sheltered' in line.candidate.entry.inspection_markers]
     book = sorted((round(gate.feature.value,2),gate.entrance_ref) for gate in entrance_candidates)
+    visits = {gate.entrance_ref: gate.visit for gate in entrance_candidates if gate.visit is not None}
     return {'sheltered_entrances':sheltered,'recorded_gust_kmh':{entrance_ref: gust for gust,entrance_ref in book},
+            'visit_basis': {ref: feature.describe() for ref, feature in sorted(visits.items())},
             'required_visit_party':view.demand.amount}

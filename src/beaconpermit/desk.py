@@ -11,6 +11,7 @@ from .gust_observations.service import GustObservationsObservations, freshness, 
 from .access_windows.service import AccessWindowsDeskDecision
 from .entry_notice.contracts import EntryNoticeBinding
 from .entry_notice.service import EntryNoticeReceipts
+from .visit_signals.service import HANDOVER_STREAM, VisitSignalsLedger
 
 
 
@@ -26,11 +27,12 @@ class PermitDesk:
         self.features = GustObservationsObservations(settings)
         self.decider = AccessWindowsDeskDecision(settings)
         self.receipts = EntryNoticeReceipts(settings)
+        self.visits = VisitSignalsLedger(settings)
         self.experiments = None
         self.commands = {'stage': self.catalog.stage, 'publish': self.catalog.publish, 'restore': self.catalog.restore,
                          'lexicon': self.rewrite.update, 'restrictions': self.policies.update,
-                         'observations': self.features.append}
-        self.streams = ['catalog', 'lexicon', 'restrictions', 'observations']
+                         'observations': self.features.append, 'handovers': self.visits.update_handovers}
+        self.streams = ['catalog', 'lexicon', 'restrictions', 'observations', HANDOVER_STREAM]
         if self.experiments is not None:
             self.streams.append('experiments')
             self.commands['experiment'] = self.experiments.update
@@ -109,7 +111,11 @@ class PermitDesk:
         entrance_candidates = tuple(filter(lambda item: item.entrance_ref in relevant,clearance.accepted))
         clearance_signals, feature_map = self.features.at(journal,entrance_candidates,instant)
         versions.update(observations=clearance_signals)
-        pass_selection = self.decide_live(journal, actor_request, permit, live, versions, seen, permit_terms, results, entrance_candidates, feature_map)
+        visit_marker, visit_features, visit_blocked = self.visit_view(journal, actor_request, permit, instant, entrance_candidates)
+        if self.settings.get('visit_enabled'):
+            versions['handovers'] = visit_marker
+        pass_selection = self.decide_live(journal, actor_request, permit, live, versions, seen, permit_terms, results,
+                                          entrance_candidates, feature_map, visit_features, visit_blocked)
         binding = EntryNoticeBinding(versions,live,results.context_key)
         return self.receipts.write(journal,ranger_principal,permit,digest,permit_terms,results,clearance,pass_selection,binding)
 
@@ -124,18 +130,38 @@ class PermitDesk:
             raise Problem('invalid_conversation','previous turn must refer to same earlier subject',409)
         return checked['context_terms']
 
-    def decide_live(self, coastal_registry_transaction, permit_demand, permit, live, revisions, now, words, recall, entrance_entries, values):
+    def visit_view(self, journal, permit_demand, permit, instant, entrance_candidates):
+        refs = tuple(entrance.entrance_ref for entrance in entrance_candidates)
+        if not self.settings.get('visit_enabled'):
+            from .storage import fingerprint
+            return {'generation': 0, 'starts': 0, 'digest': fingerprint(None)}, {}, {}
+        return self.visits.at(journal, permit_demand.actor, permit['subject'], instant, refs,
+                              shared=self.settings['shared_history'],
+                              authorities=tuple(self.settings.get('feedback_authorities', ())))
+
+    def decide_live(self, coastal_registry_transaction, permit_demand, permit, live, revisions, now, words, recall, entrance_entries, values, visit_features, visit_blocked):
         when = permit['at']
         trail_head_events = self.receipts.history(coastal_registry_transaction, permit_demand.actor, permit['subject'], when)
         trial = self.experiments
         control = trial.assignment(coastal_registry_transaction, permit, permit_demand, when, now) if trial else None
-        picked = self.decider.choose(entrance_entries,recall.matches,values,words,permit_demand,permit,when,trail_head_events,control)
+        picked = self.decider.choose(entrance_entries,recall.matches,values,words,permit_demand,permit,when,
+                                    trail_head_events,control,visit_features)
         if trial and picked.lines:
             revisions['experiments'] = live['experiments']
             trial.log_display(coastal_registry_transaction,control,picked.details['routing'],now)
         picked.details['signal_summary'] = selection_counts(values)
         picked.details['signal_freshness'] = freshness(values,self.settings['feature_ttl'])
+        picked.details['visit_basis'] = self.visit_basis(visit_features, visit_blocked)
         return picked
+
+    def visit_basis(self, visit_features, visit_blocked):
+        applied = {ref: feature.describe() for ref, feature in sorted(visit_features.items())
+                   if feature.state == 'active'}
+        quarantined = {ref: {'state': decision.state, 'reasons': list(decision.reasons),
+                             'chain': list(decision.chain)}
+                       for ref, decision in sorted(visit_blocked.items())}
+        return {'applied': applied, 'quarantined': quarantined,
+                'horizon': self.settings['visit_horizon'], 'half_life': self.settings['visit_half_life']}
 
     def receipt(self, ranger, request_id):
         with self.ledger.transaction() as coastal_registry_transaction:
@@ -147,4 +173,5 @@ class PermitDesk:
         with self.ledger.transaction(writing=True) as coastal_registry_transaction:
             now = self.clock()
             return self.receipts.feedback(coastal_registry_transaction, ranger, pass_form, now, self._live(coastal_registry_transaction, now),
-                                          lambda itinerary_result: self.receipts.recheck(coastal_registry_transaction, itinerary_result, ranger, now, self.catalog, self.policies))
+                                          lambda itinerary_result: self.receipts.recheck(coastal_registry_transaction, itinerary_result, ranger, now, self.catalog, self.policies),
+                                          self.visits, self.settings)

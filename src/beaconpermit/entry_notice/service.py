@@ -1,6 +1,7 @@
 import json
 
 from ..storage import Problem, encoded, fingerprint
+from ..visit_signals.contracts import CONFIRM, WITHDRAW, VisitEvent
 from .audit import action_signature, assemble, event_target, occurrences, outcome_view, verified
 from .contracts import EntryNoticeAction
 
@@ -51,11 +52,11 @@ class EntryNoticeReceipts:
         return occurrences(coastal_registry_transaction, ranger, subject, at, self.settings['event_horizon'], self.settings['actions'],
                            self.settings['shared_history'])
 
-    def feedback(self, coastal_registry_transaction, ranger, raw, time, editions, recheck):
+    def feedback(self, coastal_registry_transaction, ranger, raw, time, editions, recheck, visit_ledger, settings):
         action = EntryNoticeAction.read(raw)
-        if self.settings['shared_history'] and ranger not in self.settings['feedback_authorities']:
+        if settings['shared_history'] and ranger not in settings['feedback_authorities']:
             raise Problem('feedback_authority_required', 'shared attendance requires staff', 403)
-        if action.kind not in self.settings['actions']:
+        if action.kind not in settings['actions']:
             raise Problem('unknown_feedback', action.kind)
         signature = action_signature(action)
         coastal_registry_previous = coastal_registry_transaction.action(ranger, action.action_id)
@@ -71,4 +72,23 @@ class EntryNoticeReceipts:
         coastal_registry_transaction.save_action(ranger, action.action_id, action.request_id, access_note_target, action.kind, time,
                        {'signature': signature, 'subject': answer['subject'], 'note': action.note,
                         'variant': routing.get('variant'), 'experiment': routing.get('name')})
+        if settings.get('visit_enabled'):
+            self.record_visit(coastal_registry_transaction, visit_ledger, ranger, action, access_note_target,
+                              answer['subject'], time)
         return {'action_id': action.action_id, 'recorded_at': time, 'duplicate': False}
+
+    def record_visit(self, journal, visit_ledger, ranger, action, target, subject, time):
+        event = VisitEvent(action.action_id, action.request_id, target, action.kind, time, ranger)
+        if action.kind == CONFIRM:
+            visit_ledger.record_visit(journal, event, subject)
+            return
+        if action.kind != WITHDRAW:
+            return
+        if not action.linked_action:
+            raise Problem('withdrawal_requires_link', 'visit_withdraw must name linked_action')
+        confirmation = journal.action(ranger, action.linked_action)
+        if confirmation is None:
+            raise Problem('linked_action_missing', action.linked_action, 404)
+        if confirmation['kind'] != CONFIRM:
+            raise Problem('linked_action_not_visit', action.linked_action)
+        visit_ledger.withdraw_visit(journal, event, subject, action.linked_action)
